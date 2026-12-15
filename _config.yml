@@ -1,0 +1,22 @@
+# Site do projeto no GitHub Pages (https://edlesil.github.io/Extrator4Laudo/).
+# A pagina inicial e o README.md; o sitemap.xml e o robots.txt sao gerados
+# automaticamente para os buscadores.
+title: Extrator4Laudo
+description: >-
+  Extrator4Laudo le os PDFs do laudo e dos anexos de extracao de celular
+  (conversas de WhatsApp e outros apps, SMS, e-mails, contatos, chamadas,
+  localizacoes, navegacao, eventos e arquivos) e gera lotes .txt por origem,
+  prontos para o Gemini Notebook (NotebookLM). Nao precisa do IPED.
+  Execucao 100% local, no Windows.
+lang: pt-BR
+url: https://edlesil.github.io
+baseurl: /Extrator4Laudo
+theme: jekyll-theme-primer
+plugins:
+  - jekyll-sitemap
+  - jekyll-seo-tag
+exclude:
+  - build_exe.bat
+  - gerar_fundo.py
+  - extrator4laudo.py
+  - iped2notebook.py

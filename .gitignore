@@ -1,0 +1,10 @@
+.venv/
+build/
+__pycache__/
+*.exe
+*.zip
+*.spec
+*.pdf
+config.json
+controle_da_extracao/
+GeminiNotebook_*/
