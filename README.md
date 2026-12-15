@@ -1,4 +1,4 @@
-# Extrator4Laudo v1.0 — Laudo PDF ▸ Gemini Notebook
+# Extrator4Laudo v1.1 — Laudo PDF ▸ Gemini Notebook
 
 Lê os PDFs do **laudo e dos anexos de extração de celular** (os mesmos que o FERA abre) e gera lotes `.txt`
 **numerados por origem** (`CHATS_INDIVIDUAIS_WHATSAPP_001.txt`, `CHAMADAS_001.txt`, `LOCALIZACOES_001.txt`...)
@@ -6,15 +6,16 @@ para carregar no Gemini Notebook (antigo NotebookLM). **Não precisa do IPED**: 
 arquivo PDF. Mesma interface do [Extrator4Iped](https://github.com/edlesil/Extrator4Iped):
 **ORIGEM → DESTINO → GERAR LOTES**.
 
-**Download:** baixe o `Extrator4Laudo_v<versão>.zip` (Extrator4Laudo.exe + LEIA-ME.txt) na
-[versão mais recente](https://github.com/edlesil/Extrator4Laudo/releases/latest).
+**Download** na [versão mais recente](https://github.com/edlesil/Extrator4Laudo/releases/latest):
+- **Windows:** `Extrator4Laudo_v<versão>.zip` (Extrator4Laudo.exe + LEIA-ME.txt);
+- **Linux:** `Extrator4Laudo_v<versão>_linux.tar.gz` (Extrator4Laudo + LEIA-ME.txt) — veja [Linux](#linux).
 
 **O caso já foi processado no IPED?** Use o [Extrator4Iped](https://github.com/edlesil/Extrator4Iped)
 ([site](https://edlesil.github.io/Extrator4Iped/)), que lê o caso do IPED e inclui o OCR das imagens e as
 transcrições de áudio.
 
 ## Uso
-1. Execute `Extrator4Laudo.exe`.
+1. Execute `Extrator4Laudo.exe` (Windows) ou `./Extrator4Laudo` (Linux).
 2. **ORIGEM**: a pasta do laudo (a que contém o laudo e a pasta `Anexo` com os PDFs de cada aparelho: Eq01,
    Eq02...) ou, em **Iniciar → Origem: arquivo PDF**, um único PDF. São ignorados: cópias divididas
    (pastas `*_PARTES_*` e arquivos `*_parteN` quando o PDF inteiro também está lá), o manual `FERA.pdf`, as
@@ -92,6 +93,22 @@ Cada lote tem no máximo 480.000 palavras e 190 MB, abaixo do limite do Gemini N
 Tudo roda na estação: não instala nada, não usa internet e não altera os PDFs (são apenas lidos).
 PDFs digitalizados (só imagem) não são lidos: o programa não faz OCR.
 
+## Linux
+Executável único para PC 64 bits (x86-64), testado no Ubuntu 24.04 e no AlmaLinux 8. Roda em distribuições
+com **glibc 2.27 ou mais nova**: Ubuntu 18.04+, Debian 10+, Linux Mint 19+, RHEL/Rocky/AlmaLinux 8+,
+Fedora, openSUSE Leap 15+. Precisa de sessão gráfica (X11, ou Wayland com XWayland, padrão nos desktops) e
+usa as fontes instaladas no sistema.
+```
+tar -xzf Extrator4Laudo_v1.1_linux.tar.gz
+cd Extrator4Laudo_v1.1_linux
+./Extrator4Laudo
+```
+- A primeira abertura leva alguns segundos (o programa se descompacta em uma pasta temporária).
+- Configuração em `~/.config/Extrator4Laudo` (no Windows, em `%APPDATA%\Extrator4Laudo`).
+- O executável Linux aceita os mesmos parâmetros da linha de comando:
+  `./Extrator4Laudo --origem <pasta do laudo ou PDF> --destino <pasta>`.
+- Os lotes gerados no Linux são idênticos aos do Windows (só muda a data/hora de geração).
+
 ## Linha de comando (testes)
 ```
 python extrator4laudo.py --origem <pasta do laudo ou PDF> --listar
@@ -101,7 +118,10 @@ python extrator4laudo.py --origem <laudo1> --origem <laudo2> --destino <pasta>  
 ```
 
 ## Gerar o executável
-Execute `build_exe.bat` (requer Python 3.10+). Saída: `Extrator4Laudo.exe`, nesta mesma pasta.
+- **Windows:** execute `build_exe.bat` (requer Python 3.10+). Saída: `Extrator4Laudo.exe`, nesta mesma pasta.
+- **Linux:** `PYTHON=<python do conda-forge> ./build_linux.sh`. Saída: `dist-linux/Extrator4Laudo`. Use o
+  Python do conda-forge com o Tk "xft" (fontes normais na janela e compatível com glibc antiga); o comando
+  para criá-lo está no início do `build_linux.sh`.
 `extrator4laudo.py` reaproveita rotinas do Extrator4Iped (`iped2notebook.py`: gravação dos lotes,
 cabeçalhos, configuração e janela). O fundo com o nome Extrator4Laudo em mosaico (`fundo_laudo.png`) é gerado
 por `gerar_fundo.py` com as fontes Segoe UI do Windows.

@@ -8,3 +8,5 @@ __pycache__/
 config.json
 controle_da_extracao/
 GeminiNotebook_*/
+.venv-linux/
+dist-linux/

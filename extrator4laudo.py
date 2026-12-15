@@ -19,8 +19,9 @@ Anexos em varios volumes (_1, _2...) sao lidos em sequencia, como um unico apare
 Sem internet. Os PDFs sao abertos somente para leitura.
 
 Uso:
-  interface grafica:  Extrator4Laudo.exe   (ou python extrator4laudo.py)
+  interface grafica:  Extrator4Laudo.exe (Windows) ou ./Extrator4Laudo (Linux)   (ou python extrator4laudo.py)
   linha de comando:   python extrator4laudo.py --origem <pasta ou PDF> --destino <pasta>
+                      (o executavel aceita os mesmos parametros)
                       [--grupos CHATS,CHAMADAS,...] [--listar]
 """
 
@@ -34,6 +35,7 @@ import platform
 import queue
 import re
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -48,10 +50,29 @@ from iped2notebook import (LIMITE_PALAVRAS_GEMINI, LOTE_MAX_PALAVRAS, PASTA_CONT
                            COR_BOTAO, COR_BOTAO_HOVER, COR_DESTAQUE, COR_FUNDO, COR_LOG, COR_SUAVE, COR_TEXTO,
                            COR_TITULO)
 
-VERSAO = "1.0"
+VERSAO = "1.1"
 NOME_APP = "Extrator4Laudo"
 # as rotinas reaproveitadas do Extrator4Iped (configuracao em %APPDATA%, cabecalhos) usam estes nomes
 base.NOME_APP, base.VERSAO = NOME_APP, VERSAO
+
+
+def _pasta_config_unix():
+    """Linux: configuracao em ~/.config/Extrator4Laudo (no Windows segue %APPDATA%, pela rotina do base)."""
+    p = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config"),
+                     NOME_APP)
+    os.makedirs(p, exist_ok=True)
+    return p
+
+
+if os.name != "nt":
+    base.pasta_config = _pasta_config_unix
+    # o executavel Linux leva o fontconfig com que foi compilado, que procura a configuracao na pasta
+    # de compilacao: aponta para a do sistema (arquivo e pasta conf.d), para a janela achar as fontes
+    if getattr(sys, "frozen", False) and not os.environ.get("FONTCONFIG_FILE"):
+        _pasta_fc = (os.environ.get("FONTCONFIG_PATH") or "/etc/fonts").split(":")[0] or "/etc/fonts"
+        if os.path.isfile(os.path.join(_pasta_fc, "fonts.conf")):
+            os.environ["FONTCONFIG_FILE"] = os.path.join(_pasta_fc, "fonts.conf")
+            os.environ.setdefault("FONTCONFIG_PATH", _pasta_fc)
 
 PADRAO = {"max_palavras": LOTE_MAX_PALAVRAS, "min_caracteres": 20, "deduplicar": True, "limite_fontes": 300,
           "descartar_chats_vazios": True, "registros_por_item": 200}
@@ -1380,7 +1401,7 @@ class Sessao:
                 if g == "LOCALIZACOES" and kml:
                     gravar_kml(os.path.join(controle, "LOCALIZACOES.kml"), kml,
                                f"Localizacoes - {', '.join(nomes_casos)}")
-                    self.log(f"[LOCALIZACOES] {len(kml)} pontos em {PASTA_CONTROLE}\\LOCALIZACOES.kml")
+                    self.log(f"[LOCALIZACOES] {len(kml)} pontos em {os.path.join(PASTA_CONTROLE, 'LOCALIZACOES.kml')}")
                 estado["concluidos"].append(g)
                 salvar_estado()
         finally:
@@ -1489,6 +1510,22 @@ def iniciar_gui():
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
 
+    # fontes do Windows; no Linux trocadas pelas equivalentes instaladas (escolher_fontes, ao criar a janela)
+    FONTE = {"ui": "Segoe UI", "mono": "Consolas", "simb": "Segoe UI Symbol"}
+
+    def escolher_fontes(root):
+        from tkinter import font as tkfont
+        fam = {f.casefold(): f for f in tkfont.families(root)}
+
+        def prim(*nomes):
+            return next((fam[n.casefold()] for n in nomes if n.casefold() in fam), None)
+
+        FONTE["ui"] = prim("Segoe UI", "Noto Sans", "Ubuntu", "Liberation Sans", "Cantarell", "DejaVu Sans",
+                           "FreeSans", "Nimbus Sans") or "Helvetica"
+        FONTE["mono"] = prim("Consolas", "DejaVu Sans Mono", "Noto Sans Mono", "Ubuntu Mono", "Liberation Mono",
+                             "FreeMono", "Nimbus Mono PS") or "Courier"
+        FONTE["simb"] = prim("Segoe UI Symbol", "DejaVu Sans", "Noto Sans Symbols2", "Symbola") or FONTE["ui"]
+
     def rret(cv, x1, y1, x2, y2, r, **kw):
         pts = [x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r, x2, y2 - r, x2, y2, x2 - r, y2,
                x1 + r, y2, x1, y2, x1, y2 - r, x1, y1 + r, x1, y1]
@@ -1567,7 +1604,7 @@ def iniciar_gui():
             self.fundo = rret(cv, x + 1, y + 1, x + largura - 2, y + 61, 10, fill=COR_BOTAO, outline=COR_BOTAO)
             icone(cv, x + 10, y + 9)
             self.rotulo = cv.create_text(x + 70, y + 31, text=texto, anchor="w", fill=COR_DESTAQUE,
-                                         font=("Segoe UI", 15, "bold" if negrito else "normal"))
+                                         font=(FONTE["ui"], 15, "bold" if negrito else "normal"))
             for item in set(cv.find_all()) - antes:
                 cv.addtag_withtag(self.tag, item)
             cv.tag_bind(self.tag, "<Enter>", self._entrar)
@@ -1619,7 +1656,11 @@ def iniciar_gui():
             r = self.root
             r.title(f"{NOME_APP} v{VERSAO}")
             try:
-                r.iconbitmap(default=caminho_recurso("icone.ico"))  # 🕵️ detetive com lupa
+                if os.name == "nt":
+                    r.iconbitmap(default=caminho_recurso("icone.ico"))  # 🕵️ detetive com lupa
+                else:
+                    self._icone = tk.PhotoImage(file=caminho_recurso("icone.png"))
+                    r.iconphoto(True, self._icone)
             except tk.TclError:
                 pass
             r.geometry("1200x720")         # tamanho ao sair do modo maximizado
@@ -1627,7 +1668,13 @@ def iniciar_gui():
             try:
                 r.state("zoomed")          # abre maximizada
             except tk.TclError:
-                pass
+                def maximizar():  # Linux (X11): o Tk 8.6 so atende depois que a janela aparece
+                    try:
+                        r.attributes("-zoomed", True)
+                    except tk.TclError:
+                        pass
+                maximizar()
+                r.after(150, maximizar)
             r.configure(bg=COR_FUNDO)
 
             menu = tk.Menu(r)
@@ -1712,11 +1759,11 @@ def iniciar_gui():
                 faixa = tela.create_rectangle(0, 0, 0, 0, fill=COR_BOTAO, outline="#4a4a4a", state="hidden",
                                               tags=tags)
                 i1, _ = texto_painel(tela, x_txt + 8, y + 6, tags=tags, anchor="nw", width=self._larg_caminho,
-                                     fill=COR_DESTAQUE, font=("Segoe UI", 9, "bold"), text=var.get())
+                                     fill=COR_DESTAQUE, font=(FONTE["ui"], 9, "bold"), text=var.get())
                 itens_faixa = [i1]
                 if sub is not None:
                     i2, _ = texto_painel(tela, x_txt + 8, y + 44, tags=tags, anchor="nw",
-                                         width=self._larg_caminho, fill="#e0e0e0", font=("Segoe UI", 8),
+                                         width=self._larg_caminho, fill="#e0e0e0", font=(FONTE["ui"], 8),
                                          text=sub.get())
                     itens_faixa.append(i2)
 
@@ -1762,7 +1809,7 @@ def iniciar_gui():
             fundo_multi = rret(tela, x0 + 1, y + 1, x0 + 190, y + 28, 8, fill=COR_BOTAO, outline=COR_BOTAO,
                                tags=("bt_multi", "linha_multi", COL))
             tela.create_text(x0 + 14, y + 14.5, text="+  MultiExtração", anchor="w", fill=COR_DESTAQUE,
-                             font=("Segoe UI", 10, "bold"), tags=("bt_multi", "linha_multi", COL))
+                             font=(FONTE["ui"], 10, "bold"), tags=("bt_multi", "linha_multi", COL))
             tela.tag_bind("bt_multi", "<Enter>", lambda e: (tela.itemconfig(fundo_multi, fill=COR_BOTAO_HOVER),
                                                             tela.config(cursor="hand2")))
             tela.tag_bind("bt_multi", "<Leave>", lambda e: (tela.itemconfig(fundo_multi, fill=COR_BOTAO),
@@ -1780,16 +1827,16 @@ def iniciar_gui():
 
             # painel das origens dos lotes: quadro cinza-escuro como os botoes, textos em ambar
             x_painel = x_txt + 290 + 18
-            fonte_lin = ("Segoe UI", 9)
+            fonte_lin = (FONTE["ui"], 9)
             borda = tela.create_rectangle(x_painel, y0, x_painel + 600, y0 + 400, fill=COR_BOTAO,
                                           outline="#4a4a4a", width=2)
             titulo_quadro, _ = texto_painel(tela, x_painel + 14, y0 + 14, anchor="nw", tags=("quadro_fixo",),
                                             text="ORIGENS DOS LOTES",
-                             fill=COR_DESTAQUE, font=("Segoe UI", 11, "bold"))
+                             fill=COR_DESTAQUE, font=(FONTE["ui"], 11, "bold"))
             col_arq = [texto_painel(tela, 0, y0 + 46, anchor="nw", text="arquivo gerado", fill=COR_DESTAQUE,
-                                        font=("Segoe UI", 8))]
+                                        font=(FONTE["ui"], 8))]
             col_qtd = [texto_painel(tela, 0, y0 + 46, anchor="ne", text="itens", fill=COR_DESTAQUE,
-                                        font=("Segoe UI", 8))]
+                                        font=(FONTE["ui"], 8))]
             self._hdr_itens = col_qtd[0][0]   # "itens (ORIGEM 2)": de qual origem e a contagem
             # barra de rolagem da coluna de botoes, entre a coluna e o quadro (so aparece quando precisa)
             self.barra_col = tk.Scrollbar(tela, orient="vertical", command=self._rolar_cmd)
@@ -1809,13 +1856,13 @@ def iniciar_gui():
                 tela.create_rectangle(x_painel + 14, y + 2, x_painel + 29, y + 17, outline=COR_DESTAQUE,
                                       fill="#3c3c3c", tags=(tag, "quadro_fixo"))
                 marca = tela.create_text(x_painel + 21.5, y + 9.5, text="", fill=COR_DESTAQUE,
-                                         font=("Segoe UI Symbol", 10, "bold"), tags=(tag, "quadro_fixo"))
+                                         font=(FONTE["simb"], 10, "bold"), tags=(tag, "quadro_fixo"))
                 texto_painel(tela, x_painel + 38, y + 10, anchor="w", text=rot, fill=COR_DESTAQUE,
                                  font=fonte_lin, tags=(tag, "quadro_fixo"))
                 col_arq.append(texto_painel(tela, 0, y + 10, anchor="w", text=arq_exemplo(cod),
-                                                fill=COR_DESTAQUE, font=("Consolas", 9)))
+                                                fill=COR_DESTAQUE, font=(FONTE["mono"], 9)))
                 qtd, tag_qtd = texto_painel(tela, 0, y + 10, anchor="e", text="–", fill=COR_DESTAQUE,
-                                                font=("Consolas", 9, "bold"))
+                                                font=(FONTE["mono"], 9, "bold"))
                 col_qtd.append((qtd, tag_qtd))
                 self.lbl_qtd[cod] = TextoTela(tela, qtd, tag_qtd)
 
@@ -1836,15 +1883,15 @@ def iniciar_gui():
             tela.create_rectangle(xb, y_opc + 2, xb + 15, y_opc + 17, outline=COR_DESTAQUE,
                                   fill="#3c3c3c", tags=(tag, "quadro_fixo"))
             marca_vazias = tela.create_text(xb + 7.5, y_opc + 9.5, text="", fill=COR_DESTAQUE,
-                                            font=("Segoe UI Symbol", 10, "bold"), tags=(tag, "quadro_fixo"))
+                                            font=(FONTE["simb"], 10, "bold"), tags=(tag, "quadro_fixo"))
             ROTULO_VAZIAS = "Descartar chats vazios"
             texto_painel(tela, xb + 24, y_opc + 10, anchor="w", text=ROTULO_VAZIAS, fill=COR_DESTAQUE,
                          font=fonte_lin, tags=(tag, "quadro_fixo"))
             arq_vazias, tag_arq_vazias = texto_painel(tela, 0, y_opc + 10, anchor="w", text="",
-                                                      fill=COR_DESTAQUE, font=("Consolas", 9))
+                                                      fill=COR_DESTAQUE, font=(FONTE["mono"], 9))
             col_arq.append((arq_vazias, tag_arq_vazias))
             qtd_vazias, tag_qtd_vazias = texto_painel(tela, 0, y_opc + 10, anchor="e", text="–",
-                                                      fill=COR_DESTAQUE, font=("Consolas", 9, "bold"))
+                                                      fill=COR_DESTAQUE, font=(FONTE["mono"], 9, "bold"))
             col_qtd.append((qtd_vazias, tag_qtd_vazias))
             self.lbl_vazias = TextoTela(tela, qtd_vazias, tag_qtd_vazias)
 
@@ -1861,17 +1908,17 @@ def iniciar_gui():
             tela.tag_bind(tag, "<Leave>", lambda e: tela.config(cursor=""))
 
             filtro, tag_filtro = texto_painel(tela, x_painel + 14, y_linha(len(GRUPOS) - 1) + PASSO_LIN + 8,
-                                                  anchor="nw", tags=("quadro_fixo",), text="", fill=COR_DESTAQUE, font=("Segoe UI", 8),
+                                                  anchor="nw", tags=("quadro_fixo",), text="", fill=COR_DESTAQUE, font=(FONTE["ui"], 8),
                                                   width=480)
             self.lbl_filtro = TextoTela(tela, filtro, tag_filtro)
 
             from tkinter import font as tkfont
             larg_rotulo = max([tkfont.Font(font=fonte_lin).measure(rot) for _, rot, _ in GRUPOS] +
                               [RECUO + tkfont.Font(font=fonte_lin).measure(ROTULO_VAZIAS)])
-            larg_arq = max(tkfont.Font(font=("Consolas", 9)).measure(t) for t in
+            larg_arq = max(tkfont.Font(font=(FONTE["mono"], 9)).measure(t) for t in
                            [arq_exemplo(cod) for cod, _, _ in GRUPOS] + ["ITENS_DESCARTADOS.csv",
                                                                        "no lote do aplicativo"])
-            larg_qtd = tkfont.Font(font=("Consolas", 9, "bold")).measure("000.000")
+            larg_qtd = tkfont.Font(font=(FONTE["mono"], 9, "bold")).measure("000.000")
             # colunas compactas, com espacamento fixo; o quadro termina logo depois de "itens"
             ESPACO_COLUNAS = 40
             x_arq = x_painel + 38 + larg_rotulo + ESPACO_COLUNAS
@@ -1926,12 +1973,12 @@ def iniciar_gui():
             self.barra = ttk.Progressbar(base, style="IPEDIAR.Horizontal.TProgressbar", mode="determinate")
             self.barra.pack(fill="x")
             self.lbl_status = tk.Label(base, text="Selecione a ORIGEM: a pasta do laudo (com os anexos PDF) ou um arquivo PDF.",
-                                       bg=COR_FUNDO, fg=COR_SUAVE, font=("Segoe UI", 9), anchor="w")
+                                       bg=COR_FUNDO, fg=COR_SUAVE, font=(FONTE["ui"], 9), anchor="w")
             self.lbl_status.pack(fill="x", pady=(2, 0))
             flog = tk.Frame(inferior, bg=COR_FUNDO)
             flog.pack(fill="both", expand=True, padx=12, pady=(0, 10))
             self.txt_log = tk.Text(flog, height=7, bg=COR_LOG, fg="#2b2b2b", insertbackground="black",
-                                   font=("Consolas", 9), relief="solid", bd=1, highlightthickness=0,
+                                   font=(FONTE["mono"], 9), relief="solid", bd=1, highlightthickness=0,
                                    wrap="word")
             sb = tk.Scrollbar(flog, command=self.txt_log.yview)
             self.txt_log.configure(yscrollcommand=sb.set)
@@ -2071,7 +2118,7 @@ def iniciar_gui():
             # X no canto do botao: remove esta origem
             tx = f"{tag}_remover"
             x0 = tela.coords(o["botao"].rotulo)[0] - 70
-            tela.create_text(x0 + 236 - 15, y + 13, text="✕", fill=COR_DESTAQUE, font=("Segoe UI", 10, "bold"),
+            tela.create_text(x0 + 236 - 15, y + 13, text="✕", fill=COR_DESTAQUE, font=(FONTE["ui"], 10, "bold"),
                              tags=(tx, tag, "coluna_esq"))
             tela.tag_bind(tx, "<Enter>", lambda e: tela.config(cursor="hand2"))
             tela.tag_bind(tx, "<Leave>", lambda e: tela.config(cursor=""))
@@ -2168,7 +2215,7 @@ def iniciar_gui():
         def _pedir_origem(self, nome, pdf=False):
             if pdf:
                 return filedialog.askopenfilename(title=f"{nome} - arquivo PDF do laudo ou do anexo",
-                                                  filetypes=[("PDF", "*.pdf")],
+                                                  filetypes=[("PDF", "*.pdf" if os.name == "nt" else "*.pdf *.PDF")],
                                                   initialdir=self.cfg.get("ultima_origem", ""))
             return filedialog.askdirectory(title=f"{nome} - pasta do laudo (com os anexos PDF)",
                                            initialdir=self.cfg.get("ultima_origem", ""))
@@ -2324,8 +2371,25 @@ def iniciar_gui():
             salvar_config(self.cfg)
 
         def abrir_destino(self):
-            if self.destino and os.path.isdir(self.destino) and os.name == "nt":
+            if not (self.destino and os.path.isdir(self.destino)):
+                return
+            if os.name == "nt":
                 os.startfile(self.destino)
+                return
+            cmd = next(([c] for c in ("xdg-open",) if shutil.which(c)), None) or \
+                (["gio", "open"] if shutil.which("gio") else None)
+            if cmd:
+                env = dict(os.environ)
+                if getattr(sys, "frozen", False):  # o executavel do PyInstaller troca LD_LIBRARY_PATH
+                    if "LD_LIBRARY_PATH_ORIG" in env:
+                        env["LD_LIBRARY_PATH"] = env["LD_LIBRARY_PATH_ORIG"]
+                    else:
+                        env.pop("LD_LIBRARY_PATH", None)
+                try:
+                    subprocess.Popen(cmd + [self.destino], env=env, stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                except OSError:
+                    pass
 
         # ------------------------------------------------------- GERAR LOTES
         def _grupos_on(self):
@@ -2542,9 +2606,9 @@ def iniciar_gui():
             frm.pack(fill="both", expand=True)
 
             def lbl(t, row):
-                tk.Label(frm, text=t, bg=COR_FUNDO, fg=COR_TEXTO, font=("Segoe UI", 9)).grid(
+                tk.Label(frm, text=t, bg=COR_FUNDO, fg=COR_TEXTO, font=(FONTE["ui"], 9)).grid(
                     row=row, column=0, sticky="w", pady=3)
-            tk.Label(frm, text="Lotes", bg=COR_FUNDO, fg=COR_TITULO, font=("Segoe UI", 10, "bold")).grid(
+            tk.Label(frm, text="Lotes", bg=COR_FUNDO, fg=COR_TITULO, font=(FONTE["ui"], 10, "bold")).grid(
                 row=0, column=0, columnspan=3, sticky="w", pady=(8, 2))
             lbl("Mín. caracteres por item:", 2)
             ttk.Entry(frm, textvariable=vs["min"], width=12).grid(row=2, column=1, sticky="w")
@@ -2611,6 +2675,8 @@ def iniciar_gui():
             self.root.destroy()
 
     root = tk.Tk()
+    if os.name != "nt":
+        escolher_fontes(root)
     App(root)
     root.mainloop()
 
