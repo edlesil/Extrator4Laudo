@@ -9,6 +9,10 @@ arquivo PDF. Mesma interface do [Extrator4Iped](https://github.com/edlesil/Extra
 **Download:** baixe o `Extrator4Laudo_v<versão>.zip` (Extrator4Laudo.exe + LEIA-ME.txt) na
 [versão mais recente](https://github.com/edlesil/Extrator4Laudo/releases/latest).
 
+**O caso já foi processado no IPED?** Use o [Extrator4Iped](https://github.com/edlesil/Extrator4Iped)
+([site](https://edlesil.github.io/Extrator4Iped/)), que lê o caso do IPED e inclui o OCR das imagens e as
+transcrições de áudio.
+
 ## Uso
 1. Execute `Extrator4Laudo.exe`.
 2. **ORIGEM**: a pasta do laudo (a que contém o laudo e a pasta `Anexo` com os PDFs de cada aparelho: Eq01,
