@@ -51,12 +51,18 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSAO = "1.1.7"
+VERSAO = "1.2"
 NOME_APP = "Extrator4Iped"
 # Limite do Gemini Notebook por fonte: 500.000 palavras ou 200 MB (out/2026).
-# Os lotes ficam abaixo disso, com margem (a contagem de palavras do Google pode diferir).
+# Os lotes ficam abaixo disso, com margem (a contagem de palavras do Google pode diferir): as palavras sao
+# contadas separando tambem na pontuacao (palavras_notebook) e cada lote tem no maximo 2,5 milhoes de
+# caracteres - tabelas densas, sem espacos (listas de arquivos, URLs, dados de PDF), eram recusadas.
 LIMITE_PALAVRAS_GEMINI = 500000
-LOTE_MAX_PALAVRAS = 480000
+# Palavras por lote: escolhidas em Configuracoes (padrao 200.000; de 100.000 a 500.000)
+PALAVRAS_LOTE_PADRAO = 200000
+PALAVRAS_LOTE_MIN = 100000
+PALAVRAS_LOTE_MAX = 500000
+LOTE_MAX_CARACTERES = 2500000
 LOTE_MAX_BYTES = 190 * 1024 * 1024
 PASTA_CONTROLE = "controle_da_extracao"
 
@@ -91,6 +97,25 @@ def contar_palavras(texto):
     return len(texto.split())
 
 
+def limitar_palavras_lote(v):
+    """Palavras por lote dentro da faixa aceita (100.000 a 500.000); valor invalido -> padrao (200.000)."""
+    try:
+        v = int(str(v).replace(".", "").replace(" ", ""))
+    except (TypeError, ValueError):
+        return PALAVRAS_LOTE_PADRAO
+    return max(PALAVRAS_LOTE_MIN, min(PALAVRAS_LOTE_MAX, v))
+
+
+_RE_PALAVRA_NB = re.compile(r"\w+")
+
+
+def palavras_notebook(texto):
+    """Palavras para o limite do Gemini Notebook: separa nos espacos e tambem na pontuacao
+    ("a|b|c", "pasta/arquivo.jpg" e "1.234,56" valem varias). Usada so para cortar os lotes."""
+    n = len(texto.split())
+    return max(n, sum(1 for _ in _RE_PALAVRA_NB.finditer(texto))) if texto else 0
+
+
 def sha256_texto(texto):
     return hashlib.sha256(texto.encode("utf-8", errors="replace")).hexdigest()
 
@@ -118,25 +143,50 @@ def limpar_texto(texto):
     return texto.strip()
 
 
-def dividir_por_palavras(texto, limite):
-    limite = max(1000, int(limite))
-    partes, atual, n = [], [], 0
-    for linha in texto.splitlines():
-        w = linha.split()
-        if len(w) > limite:
-            if atual:
-                partes.append("\n".join(atual))
-                atual, n = [], 0
-            for i in range(0, len(w), limite):
-                partes.append(" ".join(w[i:i + limite]))
-            continue
-        if atual and n + len(w) > limite:
+def dividir_texto(texto, max_pal, max_car):
+    """Divide um item grande em partes que caibam num lote (palavras do Gemini Notebook e caracteres).
+    Corta entre linhas; uma linha que sozinha nao cabe e cortada entre palavras e uma "palavra" gigante
+    (dados sem espacos) no meio. Nada e descartado: juntar as partes devolve o texto (salvo os espacos
+    onde houve corte)."""
+    max_pal, max_car = max(1000, int(max_pal)), max(10000, int(max_car))
+    fatia = min(max_pal, max_car)          # fatia de "palavra" gigante: cabe nos dois limites
+    partes, atual, n_pal, n_car = [], [], 0, 0
+
+    def fechar():
+        nonlocal atual, n_pal, n_car
+        if atual:
             partes.append("\n".join(atual))
-            atual, n = [], 0
+        atual, n_pal, n_car = [], 0, 0
+
+    def cortar_linha(linha):
+        out, cur, cp, cc = [], [], 0, 0
+        for w in linha.split():
+            pedacos = [w] if len(w) <= fatia else [w[i:i + fatia] for i in range(0, len(w), fatia)]
+            for pd in pedacos:
+                wp, wc = palavras_notebook(pd), len(pd) + 1
+                if cur and (cp + wp > max_pal or cc + wc > max_car):
+                    out.append(" ".join(cur))
+                    cur, cp, cc = [], 0, 0
+                cur.append(pd)
+                cp += wp
+                cc += wc
+        if cur:
+            out.append(" ".join(cur))
+        return out
+
+    for linha in texto.splitlines():
+        lc = len(linha) + 1
+        lp = palavras_notebook(linha) if lc > 1 else 0
+        if lp > max_pal or lc > max_car:
+            fechar()
+            partes.extend(cortar_linha(linha))
+            continue
+        if atual and (n_pal + lp > max_pal or n_car + lc > max_car):
+            fechar()
         atual.append(linha)
-        n += len(w)
-    if atual:
-        partes.append("\n".join(atual))
+        n_pal += lp
+        n_car += lc
+    fechar()
     return partes or [""]
 
 
@@ -179,7 +229,7 @@ def salvar_config(cfg):
         pass
 
 
-PADRAO = {"max_palavras": LOTE_MAX_PALAVRAS, "min_caracteres": 20, "min_ocr": 10, "deduplicar": True,
+PADRAO = {"palavras_lote": PALAVRAS_LOTE_PADRAO, "max_palavras": PALAVRAS_LOTE_PADRAO, "min_caracteres": 20, "min_ocr": 10, "deduplicar": True,
           "incluir_props": True, "memoria": "4G", "pasta_iped": "", "limite_fontes": 300,
           "consulta": "", "marcador": "", "descartar_chats_vazios": True}
 
@@ -2032,6 +2082,7 @@ class GeradorLotes:
         self.f = None
         self.n = 0
         self.palavras = 0
+        self.car = 0
         self.bytes = 0
         self.arquivos = []
 
@@ -2049,7 +2100,8 @@ class GeradorLotes:
         self.f = open(caminho, "w", encoding="utf-8", newline="\n")
         cab = self._cab_lote()
         self.f.write(cab)
-        self.palavras = contar_palavras(cab)
+        self.palavras = palavras_notebook(cab)
+        self.car = len(cab)
         self.bytes = len(cab.encode("utf-8"))
         self.arquivos.append(caminho)
 
@@ -2069,19 +2121,25 @@ class GeradorLotes:
         return "\n".join(linhas) + "\n" + "-" * 40 + "\n"
 
     def adicionar(self, seq, meta, texto):
-        custo = contar_palavras(self._cab_item(seq, meta, (1, 1))) + 80
-        cap = self.max_palavras - custo
-        partes = [texto] if contar_palavras(texto) <= cap else dividir_por_palavras(texto, cap)
+        cab = self._cab_item(seq, meta, (1, 1))
+        cap_pal = self.max_palavras - palavras_notebook(cab) - 80
+        cap_car = LOTE_MAX_CARACTERES - len(cab) - 2000
+        # palavras <= caracteres: so conta as palavras de quem tem mais caracteres que o limite delas
+        cabe = len(texto) <= cap_car and (len(texto) <= cap_pal or palavras_notebook(texto) <= cap_pal)
+        partes = [texto] if cabe else dividir_texto(texto, cap_pal, cap_car)
         regs = []
         for i, parte in enumerate(partes, 1):
             bloco = self._cab_item(seq, meta, (i, len(partes)) if len(partes) > 1 else None) \
                 + parte.rstrip() + "\n\n"
-            pb = contar_palavras(bloco)
+            pb = palavras_notebook(bloco)
+            nc = len(bloco)
             nb = len(bloco.encode("utf-8"))
-            if self.f is None or self.palavras + pb > self.max_palavras or self.bytes + nb > LOTE_MAX_BYTES:
+            if self.f is None or self.palavras + pb > self.max_palavras or self.car + nc > LOTE_MAX_CARACTERES \
+                    or self.bytes + nb > LOTE_MAX_BYTES:
                 self._novo()
             self.f.write(bloco)
             self.palavras += pb
+            self.car += nc
             self.bytes += nb
             regs.append((f"{self.grupo}_{self.n:03d}", i, len(partes), contar_palavras(parte)))
         return regs
@@ -2632,7 +2690,8 @@ class Sessao:
         concluidas e continua a partir da origem em que parou. rotulo: caminho do caso na pasta
         GeminiNotebook_<rotulo>_<data> (MultiExtracao: distinto para cada origem)."""
         cfg = self.cfg
-        cfg["max_palavras"] = min(int(cfg.get("max_palavras") or LOTE_MAX_PALAVRAS), LOTE_MAX_PALAVRAS)
+        # tamanho dos lotes: lido da configuracao antes de montar os lotes (padrao 200.000; 100.000 a 500.000)
+        cfg["max_palavras"] = limitar_palavras_lote(cfg.get("palavras_lote", PALAVRAS_LOTE_PADRAO))
         casos_norm = sorted(os.path.normcase(os.path.abspath(c)) for c in self.casos)
         cab_man = ["seq", "grupo", "lote", "parte", "total_partes", "caso", "id_iped", "categoria", "nome",
                    "caminho", "hash_item", "origem_texto", "palavras", "sha256_texto", "observacao"]
@@ -2974,7 +3033,9 @@ class Sessao:
                 rel.append(f"Relatorio PDF {arq_} (caso {caso_}), secao Redes Sociais: "
                            + (", ".join(f"{a} {q} conversa(s)" for a, q in por_app_.items()) or "nenhuma conversa nova")
                            + (f" | nao lidos do PDF (ja decodificados pelo IPED): {', '.join(ign_)}" if ign_ else ""))
-        rel += [f"Max. palavras/lote: {cfg['max_palavras']} (limite do Gemini Notebook: {LIMITE_PALAVRAS_GEMINI} ou 200 MB) | Min. caracteres/item: {cfg['min_caracteres']}"
+        rel += [f"Max. palavras/lote: {cfg['max_palavras']} (contando tambem as separadas por pontuacao) e "
+                f"{LOTE_MAX_CARACTERES} caracteres (limite do Gemini Notebook: {LIMITE_PALAVRAS_GEMINI} palavras ou 200 MB)"
+                f" | Min. caracteres/item: {cfg['min_caracteres']}"
                 f" | Min. caracteres OCR: {cfg.get('min_ocr', 10)} (ou com telefone/CPF/CNPJ/placa/R$/e-mail/PIX)"
                 f" | Deduplicacao por conteudo: {'SIM' if cfg['deduplicar'] else 'NAO'}"
                 f" | Propriedades em itens estruturados: {'SIM' if cfg.get('incluir_props', True) else 'NAO'}",
@@ -3243,7 +3304,8 @@ def iniciar_gui():
         def __init__(self, root):
             self.root = root
             self.cfg = dict(PADRAO, **carregar_config())
-            self.cfg["max_palavras"] = LOTE_MAX_PALAVRAS  # limite do Gemini Notebook (fixo)
+            # palavras por lote: chave propria (versoes anteriores gravavam max_palavras = 480000 fixo)
+            self.cfg["palavras_lote"] = limitar_palavras_lote(self.cfg.get("palavras_lote", PALAVRAS_LOTE_PADRAO))
             self.cfg["consulta"] = ""     # filtros por pesquisa/marcador nao sao mais oferecidos
             self.cfg["marcador"] = ""
             self.fila = queue.Queue()
@@ -4154,7 +4216,8 @@ def iniciar_gui():
             d.transient(self.root)
             d.grab_set()
             marcs = [""] + (self.sessao.marcadores if self.sessao else [])
-            vs = {"min": tk.StringVar(value=str(self.cfg["min_caracteres"])),
+            vs = {"pal": tk.StringVar(value=f"{limitar_palavras_lote(self.cfg.get('palavras_lote')):,}".replace(",", ".")),
+                  "min": tk.StringVar(value=str(self.cfg["min_caracteres"])),
                   "ocr": tk.StringVar(value=str(self.cfg["min_ocr"])),
                   "fontes": tk.StringVar(value=str(self.cfg["limite_fontes"])),
                   "dedup": tk.BooleanVar(value=self.cfg["deduplicar"]),
@@ -4175,6 +4238,8 @@ def iniciar_gui():
                     row=row, column=0, columnspan=3, sticky="w", pady=(8, 2))
 
             sec("Lotes", 0)
+            lbl("Palavras por lote (de 100.000 a 500.000; padrão 200.000):", 1)
+            ttk.Entry(frm, textvariable=vs["pal"], width=12).grid(row=1, column=1, sticky="w")
             lbl("Mín. caracteres por item:", 2)
             ttk.Entry(frm, textvariable=vs["min"], width=12).grid(row=2, column=1, sticky="w")
             lbl("Mín. caracteres de OCR (telefone, CPF, placa, R$ entram sempre):", 3)
@@ -4198,11 +4263,17 @@ def iniciar_gui():
 
             def ok():
                 try:
+                    pal = int(vs["pal"].get().replace(".", "").replace(" ", ""))
                     novo = {"min_caracteres": int(vs["min"].get()),
                             "min_ocr": int(vs["ocr"].get()), "limite_fontes": int(vs["fontes"].get())}
                 except ValueError:
                     messagebox.showerror("Erro", "Valores numéricos inválidos.", parent=d)
                     return
+                if not PALAVRAS_LOTE_MIN <= pal <= PALAVRAS_LOTE_MAX:
+                    messagebox.showerror("Erro", "Palavras por lote: informe de 100.000 a 500.000 "
+                                         "(padrão 200.000).", parent=d)
+                    return
+                novo["palavras_lote"] = pal
                 novo.update({"deduplicar": vs["dedup"].get(), "incluir_props": vs["props"].get(),
                              "consulta": "", "marcador": "",
                              "memoria": vs["mem"].get().strip() or "4G", "pasta_iped": vs["iped"].get().strip()})
@@ -4237,7 +4308,10 @@ def iniciar_gui():
                 "5. No Gemini Notebook, carregue os lotes .txt da pasta gerada. A subpasta "
                 "controle_da_extracao (RELATORIO_EXTRACAO.txt, MANIFESTO_ITENS.csv e "
                 "HASHES_SHA256_LOTES.txt) não deve ser carregada: fica para registro e conferência.\n\n"
-                "Os lotes respeitam o limite do Gemini Notebook (500.000 palavras ou 200 MB por fonte).\n\n"
+                "Os lotes respeitam o limite do Gemini Notebook (500.000 palavras ou 200 MB por fonte): cada lote "
+                "tem até o número de palavras escolhido em Configurações > Palavras por lote (padrão 200.000; "
+                "de 100.000 a 500.000), contando também as separadas por pontuação, e no máximo 2,5 milhões "
+                "de caracteres, para tabelas densas, sem espaços, também serem aceitas.\n\n"
                 "Tudo roda nesta estação: o motor do IPED é aberto apenas em 127.0.0.1 e o caso é lido "
                 "sem alterações."))
 
@@ -4272,7 +4346,8 @@ def main_cli(argv):
     ap.add_argument("--destino", default="", help="pasta onde sera criada a subpasta de lotes")
     ap.add_argument("--retomar", default=None, help="pasta GeminiNotebook_... de uma extracao interrompida")
     ap.add_argument("--grupos", default="", help="ex.: CHATS,PDF,IMAGENS_OCR (padrao: selecao padrao)")
-    ap.add_argument("--max-palavras", type=int)
+    ap.add_argument("--max-palavras", type=int,
+                    help="palavras por lote, de 100000 a 500000 (padrao 200000)")
     ap.add_argument("--min-ocr", type=int)
     ap.add_argument("--consulta", default=None)
     ap.add_argument("--marcador", default=None)
@@ -4283,7 +4358,7 @@ def main_cli(argv):
     a = ap.parse_args(argv)
     cfg = dict(PADRAO)
     cfg["descartar_chats_vazios"] = not a.incluir_chats_vazios
-    for k, v in (("max_palavras", a.max_palavras), ("min_ocr", a.min_ocr), ("consulta", a.consulta),
+    for k, v in (("palavras_lote", a.max_palavras), ("min_ocr", a.min_ocr), ("consulta", a.consulta),
                  ("marcador", a.marcador), ("pasta_iped", a.pasta_iped), ("memoria", a.memoria)):
         if v is not None:
             cfg[k] = v

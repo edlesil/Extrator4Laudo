@@ -42,7 +42,8 @@ import time
 import unicodedata
 
 import iped2notebook as base
-from iped2notebook import (LIMITE_PALAVRAS_GEMINI, LOTE_MAX_PALAVRAS, PASTA_CONTROLE,
+from iped2notebook import (LIMITE_PALAVRAS_GEMINI, LOTE_MAX_CARACTERES, PALAVRAS_LOTE_MAX, PALAVRAS_LOTE_MIN,
+                           PALAVRAS_LOTE_PADRAO, PASTA_CONTROLE, limitar_palavras_lote,
                            GRUPOS_CHAT, ALIAS_GRUPOS, SemItensParaExportar, agora, arq_exemplo,
                            cabecalho_conversa, caminho_recurso, carregar_config, duracao,
                            gravar_kml, grupo_base, limpar_texto, resumo_multiextracao, rotulos_distintos,
@@ -50,7 +51,7 @@ from iped2notebook import (LIMITE_PALAVRAS_GEMINI, LOTE_MAX_PALAVRAS, PASTA_CONT
                            COR_BOTAO, COR_BOTAO_HOVER, COR_DESTAQUE, COR_FUNDO, COR_LOG, COR_SUAVE, COR_TEXTO,
                            COR_TITULO)
 
-VERSAO = "1.1"
+VERSAO = "1.2"
 NOME_APP = "Extrator4Laudo"
 # as rotinas reaproveitadas do Extrator4Iped (configuracao em %APPDATA%, cabecalhos) usam estes nomes
 base.NOME_APP, base.VERSAO = NOME_APP, VERSAO
@@ -74,7 +75,7 @@ if os.name != "nt":
             os.environ["FONTCONFIG_FILE"] = os.path.join(_pasta_fc, "fonts.conf")
             os.environ.setdefault("FONTCONFIG_PATH", _pasta_fc)
 
-PADRAO = {"max_palavras": LOTE_MAX_PALAVRAS, "min_caracteres": 20, "deduplicar": True, "limite_fontes": 300,
+PADRAO = {"palavras_lote": PALAVRAS_LOTE_PADRAO, "max_palavras": PALAVRAS_LOTE_PADRAO, "min_caracteres": 20, "deduplicar": True, "limite_fontes": 300,
           "descartar_chats_vazios": True, "registros_por_item": 200}
 
 # ============================================================================
@@ -1193,7 +1194,7 @@ class Sessao:
     def exportar(self, destino, grupos_on, progresso=lambda *a: None, cancelado=lambda: False, retomar=None,
                  rotulo=None):
         cfg = self.cfg
-        cfg["max_palavras"] = min(int(cfg.get("max_palavras") or LOTE_MAX_PALAVRAS), LOTE_MAX_PALAVRAS)
+        cfg["max_palavras"] = limitar_palavras_lote(cfg.get("palavras_lote", PALAVRAS_LOTE_PADRAO))
         grupos_on = set(grupos_on)
         for g in list(grupos_on):
             grupos_on.update(ALIAS_GRUPOS.get(g, ()))
@@ -1429,7 +1430,8 @@ class Sessao:
                 f"Chats vazios (sem mensagens): {len(self.vazias_info)} - " + (
                     "descartados (listados em ITENS_DESCARTADOS.csv)" if cfg.get("descartar_chats_vazios", True)
                     else "incluidos nos lotes, so com cabecalho e participantes"),
-                f"Max. palavras/lote: {cfg['max_palavras']} (limite do Gemini Notebook: {LIMITE_PALAVRAS_GEMINI} ou "
+                f"Max. palavras/lote: {cfg['max_palavras']} (contando tambem as separadas por pontuacao) e "
+                f"{LOTE_MAX_CARACTERES} caracteres (limite do Gemini Notebook: {LIMITE_PALAVRAS_GEMINI} palavras ou "
                 f"200 MB) | Min. caracteres/item: {cfg['min_caracteres']} | Deduplicacao por conteudo: "
                 f"{'SIM' if cfg['deduplicar'] else 'NAO'} | Registros por item (tabelas sem data): "
                 f"{cfg.get('registros_por_item', 200)}",
@@ -1633,7 +1635,8 @@ def iniciar_gui():
         def __init__(self, root):
             self.root = root
             self.cfg = dict(PADRAO, **carregar_config())
-            self.cfg["max_palavras"] = LOTE_MAX_PALAVRAS  # limite do Gemini Notebook (fixo)
+            # palavras por lote: chave propria (versoes anteriores gravavam max_palavras = 480000 fixo)
+            self.cfg["palavras_lote"] = limitar_palavras_lote(self.cfg.get("palavras_lote", PALAVRAS_LOTE_PADRAO))
             self.cfg["consulta"] = ""     # filtros por pesquisa/marcador nao sao mais oferecidos
             self.cfg["marcador"] = ""
             self.fila = queue.Queue()
@@ -2598,7 +2601,8 @@ def iniciar_gui():
             d.configure(bg=COR_FUNDO)
             d.transient(self.root)
             d.grab_set()
-            vs = {"min": tk.StringVar(value=str(self.cfg["min_caracteres"])),
+            vs = {"pal": tk.StringVar(value=f"{limitar_palavras_lote(self.cfg.get('palavras_lote')):,}".replace(",", ".")),
+                  "min": tk.StringVar(value=str(self.cfg["min_caracteres"])),
                   "fontes": tk.StringVar(value=str(self.cfg["limite_fontes"])),
                   "regs": tk.StringVar(value=str(self.cfg.get("registros_por_item", 200))),
                   "dedup": tk.BooleanVar(value=self.cfg["deduplicar"])}
@@ -2610,6 +2614,8 @@ def iniciar_gui():
                     row=row, column=0, sticky="w", pady=3)
             tk.Label(frm, text="Lotes", bg=COR_FUNDO, fg=COR_TITULO, font=(FONTE["ui"], 10, "bold")).grid(
                 row=0, column=0, columnspan=3, sticky="w", pady=(8, 2))
+            lbl("Palavras por lote (de 100.000 a 500.000; padrão 200.000):", 1)
+            ttk.Entry(frm, textvariable=vs["pal"], width=12).grid(row=1, column=1, sticky="w")
             lbl("Mín. caracteres por item:", 2)
             ttk.Entry(frm, textvariable=vs["min"], width=12).grid(row=2, column=1, sticky="w")
             lbl("Registros por item nas tabelas sem data (contatos, arquivos...):", 3)
@@ -2623,11 +2629,17 @@ def iniciar_gui():
 
             def ok():
                 try:
+                    pal = int(vs["pal"].get().replace(".", "").replace(" ", ""))
                     novo = {"min_caracteres": int(vs["min"].get()), "limite_fontes": int(vs["fontes"].get()),
                             "registros_por_item": max(1, int(vs["regs"].get()))}
                 except ValueError:
                     messagebox.showerror("Erro", "Valores numéricos inválidos.", parent=d)
                     return
+                if not PALAVRAS_LOTE_MIN <= pal <= PALAVRAS_LOTE_MAX:
+                    messagebox.showerror("Erro", "Palavras por lote: informe de 100.000 a 500.000 "
+                                         "(padrão 200.000).", parent=d)
+                    return
+                novo["palavras_lote"] = pal
                 novo["deduplicar"] = vs["dedup"].get()
                 self.cfg.update(novo)
                 salvar_config(self.cfg)
@@ -2655,7 +2667,10 @@ def iniciar_gui():
                 "Cada registro traz o item da tabela e as fls. do anexo, para conferência no laudo. Em anexo com "
                 "vários volumes (_1, _2...) traz também o volume, pois as fls. recomeçam em cada um: "
                 "(item 45531, vol. 2, fls. 2).\n\n"
-                "Os lotes respeitam o limite do Gemini Notebook (500.000 palavras ou 200 MB por fonte). "
+                "Os lotes respeitam o limite do Gemini Notebook (500.000 palavras ou 200 MB por fonte): cada lote "
+                "tem até o número de palavras escolhido em Configurações > Palavras por lote (padrão 200.000; "
+                "de 100.000 a 500.000), contando também as separadas por pontuação, e no máximo 2,5 milhões "
+                "de caracteres, para tabelas densas, sem espaços, também serem aceitas.\n\n"
                 "Tudo roda nesta estação, sem internet; os PDFs são apenas lidos."))
 
         def sobre(self):
@@ -2693,14 +2708,15 @@ def main_cli(argv):
     ap.add_argument("--destino", default="", help="pasta onde sera criada a subpasta de lotes")
     ap.add_argument("--retomar", default=None, help="pasta GeminiNotebook_... de uma extracao interrompida")
     ap.add_argument("--grupos", default="", help="ex.: CHATS,CHAMADAS,CONTATOS (padrao: selecao padrao)")
-    ap.add_argument("--max-palavras", type=int)
+    ap.add_argument("--max-palavras", type=int,
+                    help="palavras por lote, de 100000 a 500000 (padrao 200000)")
     ap.add_argument("--incluir-chats-vazios", action="store_true")
     ap.add_argument("--listar", action="store_true", help="so le a ORIGEM e mostra a contagem por grupo")
     a = ap.parse_args(argv)
     cfg = dict(PADRAO)
     cfg["descartar_chats_vazios"] = not a.incluir_chats_vazios
-    if a.max_palavras:
-        cfg["max_palavras"] = a.max_palavras
+    if a.max_palavras is not None:
+        cfg["palavras_lote"] = a.max_palavras
     grupos = [g.strip().upper() for g in a.grupos.split(",") if g.strip()] or [g for g, _, on in GRUPOS if on]
     grupos = [x for g in grupos for x in ALIAS_GRUPOS.get(g, (g,))]
 

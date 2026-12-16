@@ -1,4 +1,4 @@
-# Extrator4Laudo v1.1 — Laudo PDF ▸ Gemini Notebook
+# Extrator4Laudo v1.2 — Laudo PDF ▸ Gemini Notebook
 
 Lê os PDFs do **laudo e dos anexos de extração de celular** (os mesmos que o FERA abre) e gera lotes `.txt`
 **numerados por origem** (`CHATS_INDIVIDUAIS_WHATSAPP_001.txt`, `CHAMADAS_001.txt`, `LOCALIZACOES_001.txt`...)
@@ -29,7 +29,7 @@ transcrições de áudio.
 7. **Interrupção**: as origens já concluídas ficam preservadas; selecione a mesma ORIGEM e use
    **Iniciar → Retomar extração interrompida**.
 
-Menu **Configurações**: mínimo de caracteres por item, registros por item (blocos sem data), limite de fontes
+Menu **Configurações**: palavras por lote (padrão 200.000; de 100.000 a 500.000), mínimo de caracteres por item, registros por item (blocos sem data), limite de fontes
 e deduplicação.
 
 ## Como o PDF é lido
@@ -86,8 +86,14 @@ A linha `Arquivo:` de cada item diz em qual PDF procurar.
 | `controle_da_extracao\HASHES_SHA256_LOTES.txt` (integridade dos lotes) | Não |
 | `controle_da_extracao\LOCALIZACOES.kml` (mapa das localizações, Google Earth) | Não |
 
-Cada lote tem no máximo 480.000 palavras e 190 MB, abaixo do limite do Gemini Notebook
-(500.000 palavras ou 200 MB por fonte). Cada notebook aceita no máximo 300 fontes.
+Cada lote tem no máximo o número de palavras escolhido em **Configurações → Palavras por lote** (padrão
+200.000; de 100.000 a 500.000; o programa lê esse valor antes de montar os lotes) e 2,5 milhões de
+caracteres, abaixo do limite do Gemini Notebook (500.000 palavras ou 200 MB por fonte). Cada notebook aceita
+no máximo 300 fontes.
+Desde a v1.2 as palavras são contadas separando também na pontuação (`a|b|c`, `pasta/arquivo.jpg` e
+`1.234,56` valem várias) e cada lote tem o teto de caracteres: tabelas densas, sem espaços (listas de
+arquivos, endereços de internet), deixavam o lote dentro do limite pela contagem antiga e o Gemini Notebook
+recusava a fonte. Item maior que um lote é dividido em partes (`PARTE 1/2`...), sem perder texto.
 
 ## Execução local
 Tudo roda na estação: não instala nada, não usa internet e não altera os PDFs (são apenas lidos).
@@ -99,8 +105,8 @@ com **glibc 2.27 ou mais nova**: Ubuntu 18.04+, Debian 10+, Linux Mint 19+, RHEL
 Fedora, openSUSE Leap 15+. Precisa de sessão gráfica (X11, ou Wayland com XWayland, padrão nos desktops) e
 usa as fontes instaladas no sistema.
 ```
-tar -xzf Extrator4Laudo_v1.1_linux.tar.gz
-cd Extrator4Laudo_v1.1_linux
+tar -xzf Extrator4Laudo_v1.2_linux.tar.gz
+cd Extrator4Laudo_v1.2_linux
 ./Extrator4Laudo
 ```
 - A primeira abertura leva alguns segundos (o programa se descompacta em uma pasta temporária).
